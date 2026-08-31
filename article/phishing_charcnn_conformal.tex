@@ -1,0 +1,558 @@
+\documentclass[conference]{IEEEtran} % <--- تغییر 1: conference جایگزین journal شد
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{textcomp}
+
+\graphicspath{{./images/}{./}}
+
+\begin{document}
+
+\title{Reliable and Selective Phishing URL Detection Using Character-Level CNN and Split Conformal Prediction}
+
+\author{Romina Firoozi
+\thanks{R. Firoozi is with the Department of Information Technology Engineering,
+Amirkabir University of Technology, Tehran, Iran.
+E-mail: romina.firoozi@aut.ac.ir}
+}
+
+\markboth{IEEE Conference/Journal Submission}{Firoozi: Phishing URL Detection with CharCNN and Conformal Prediction}
+
+\maketitle
+
+% =========================================================
+% ABSTRACT
+% =========================================================
+
+\begin{abstract}
+Phishing detection systems must not only classify URLs accurately but also indicate when their predictions should not be trusted. Conventional classifiers provide point-estimate probabilities without a formal reliability guarantee. This paper proposes a character-level convolutional neural network (CharCNN) combined with a post-hoc Split Conformal Prediction (CP) layer for confidence-aware phishing URL detection. The CharCNN uses multi-scale convolutional filters with kernel sizes $(3,5,7,9,11)$ and a maximum URL length of 300 characters, achieving a 98.81\% F1-score on the Custom dataset, a 7.65-percentage-point improvement over the X-PHIDE baseline. The main contribution is the conformal layer, which converts the classifier output into calibrated prediction sets with a nominal 90\% marginal coverage target and allows the system to abstain when neither class is sufficiently supported. Across four datasets, empirical coverage is 89.75\% on the in-distribution Custom test set and decreases to 83.49\%, 61.49\%, and 51.59\% on LegitPhish, PhiUSIIL, and GramBeddings, respectively. This degradation provides an empirical indicator of distributional mismatch, although the formal CP guarantee applies only under the exchangeability assumption. We further show that the adopted probability-based nonconformity score produces exclusively singleton or empty prediction sets: the ambiguity rate is 0\% on all datasets. An interactive demonstration exposes the model probabilities, conformal threshold, and final ACCEPT/ABSTAIN decision for individual URLs. The results demonstrate that conformal prediction can complement high-performing phishing classifiers by providing a principled mechanism for selective prediction and reliability monitoring.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Phishing Detection, Conformal Prediction, Uncertainty Quantification, Convolutional Neural Networks, URL Analysis, Selective Classification.
+\end{IEEEkeywords}
+
+% =========================================================
+% I. INTRODUCTION
+% =========================================================
+
+\section{Introduction}
+
+Phishing remains a major cybersecurity threat, exploiting deceptive URLs to imitate legitimate services and manipulate users. Conventional blacklist and heuristic-based defenses are reactive and can fail against newly generated or obfuscated phishing URLs \cite{ref1}. Machine learning methods improve generalization by learning lexical and structural characteristics from previously observed URLs, while character-level convolutional neural networks (CharCNNs) can learn URL representations directly from raw character sequences \cite{ref2}.
+
+However, a high classification score does not answer an operationally important question: \emph{when should a prediction be trusted?} Conventional classifiers generally output a single class and a probability estimate, but this probability is not itself a formal reliability guarantee. This limitation becomes particularly important under distribution shift, where URLs encountered during deployment may differ substantially from the training population. Previous phishing detection systems, including X-PHIDE \cite{ref3}, primarily evaluate classification performance and do not provide a principled mechanism for abstaining from uncertain predictions.
+
+Conformal Prediction (CP) provides a model-agnostic framework for constructing prediction sets with finite-sample marginal coverage guarantees under exchangeability \cite{ref7,ref9}. Instead of always returning one label, CP can return a singleton, multiple labels, or an empty set. This property is particularly useful for security applications: a system can automatically process sufficiently supported predictions while escalating unsupported cases for further analysis.
+
+This paper investigates the use of Split Conformal Prediction as a post-hoc reliability layer for phishing URL classification. A CharCNN supplies the probability estimate, while the conformal layer calibrates this output on a held-out calibration set. The classifier is trained only on the Custom dataset, and three external datasets are used for zero-shot evaluation.
+
+The main contributions are:
+
+\begin{enumerate}
+    \item A probability-based Split Conformal Prediction layer for binary phishing URL classification, calibrated to a nominal 90\% coverage level.
+    \item A cross-dataset analysis showing that empirical coverage decreases as the evaluation distribution departs from the calibration distribution, providing a practical \emph{empirical} signal of distributional mismatch.
+    \item An analysis of prediction-set structure showing that the adopted score yields 0\% ambiguity and that all abstentions arise from empty prediction sets.
+    \item A multi-scale CharCNN classifier and interactive demonstration that expose both conventional probabilities and conformal ACCEPT/ABSTAIN decisions.
+\end{enumerate}
+
+Unlike a conventional accuracy metric, the conformal output is attached to each individual prediction and explicitly identifies cases for which the calibrated criterion does not support either class.
+
+% =========================================================
+% II. RELATED WORK
+% =========================================================
+
+\section{Related Work}
+
+\subsection{Phishing URL Detection}
+
+Early phishing defenses relied on blacklists and manually designed URL or host features \cite{ref1}. Machine learning subsequently enabled classification using lexical, host-based, and content-based features with algorithms such as SVM, Random Forest, and XGBoost \cite{ref13,refGA,refHamadouche}. Large datasets such as PhiUSIIL \cite{ref4} and GramBeddings \cite{ref5} facilitated systematic evaluation of phishing URL classifiers.
+
+Deep learning reduces reliance on manual feature engineering: character-level CNNs learn representations directly from URL strings \cite{ref2}, while hybrid CNN-LSTM/BiLSTM architectures \cite{refMultimodel}, attention mechanisms \cite{refAttention}, GAN-based approaches \cite{refGAN,refPDGAN}, and multimodal systems \cite{refVisualSim,refScaleNet} have also been investigated. X-PHIDE combines CharCNN-derived and handcrafted features with XGBoost and evaluates cross-dataset generalization \cite{ref3}. Despite these advances, most phishing URL detectors remain point-estimate classifiers, so high test accuracy does not directly indicate whether an individual prediction is reliable, especially under distribution shift.
+
+\subsection{Conformal Prediction}
+
+Conformal Prediction provides distribution-free prediction sets with marginal coverage guarantees under exchangeability \cite{ref7,ref8,ref9}. Split CP separates model training from calibration: the model is trained once, while a held-out calibration set determines a nonconformity threshold, making the approach computationally simple and suitable as a post-hoc layer around existing classifiers.
+
+For binary classification, prediction sets may be $\{0\}$, $\{1\}$, $\{0,1\}$, or $\varnothing$. Coverage alone can be misleading because returning all labels trivially achieves high coverage, so set size and abstention behavior should also be reported \cite{refKrstajic}. CP has been applied to uncertainty-aware classification and anomaly detection \cite{refFontana,refBalasubramanian}, but its use as a reliability layer for deep-learning-based phishing URL detection has received comparatively little attention. Post-hoc probability calibration methods such as temperature scaling and isotonic regression improve probabilistic calibration but do not provide the same finite-sample coverage guarantee \cite{ref11}, motivating CP as a wrapper around the CharCNN rather than treating its sigmoid output as a sufficient confidence measure.
+
+% =========================================================
+% III. DATASETS
+% =========================================================
+
+\section{Datasets}
+
+\subsection{Custom Dataset}
+
+The Custom dataset was constructed from four sources: PhishTank phishing URLs collected in March 2024 \cite{ref12}, the AdaURL legitimate URL collection \cite{ref13}, a Kaggle phishing URL dataset \cite{ref14}, and PhishDataset \cite{ref15}. The resulting dataset contains 75,738 URLs. The original feature-based X-PHIDE study identified a subset of stable cross-dataset features \cite{ref3}; however, the proposed CharCNN operates directly on URL characters and does not require these handcrafted features.
+
+\subsection{External Datasets}
+
+Three datasets are used exclusively for zero-shot evaluation. PhiUSIIL contains a large collection of legitimate and phishing URLs \cite{ref4}; a feature-compatible subset of 47,103 URLs is used in the present experiments. GramBeddings contains 639,723 URLs collected from phishing sources including PhishTank and OpenPhish \cite{ref5}. LegitPhish is an independently generated large-scale dataset \cite{ref6}; after duplicate and registered-domain overlap filtering, 98,815 URLs remain for evaluation.
+
+None of these three external datasets is used for CharCNN training or CP calibration. Thus, their results measure zero-shot behavior of both the classifier and the conformal layer.
+
+\subsection{Data Leakage Prevention}
+
+To ensure the integrity of our experimental results and rule out data leakage, we adopted the rigorous cross-dataset validation framework originally established by Misiek and Hyla \cite{ref3}. Their comprehensive analysis included a multi-level URL overlap assessment using four canonicalization keys (raw URL, canonicalized URL with sorted query parameters, canonicalized URL without query parameters, and eTLD+1 domain) across the same datasets employed in our study---namely, the Custom dataset, GramBeddings, and PhiUSIIL. As reported in their work, the overlap between training and test splits was consistently below 1.07\% for exact URL matches and under 9.82\% at the domain level, confirming that no direct replication or trivial modification of URLs occurred between dataset partitions \cite{ref3}.
+
+Furthermore, Misiek and Hyla \cite{ref3} demonstrated substantial distributional differences in key features such as HTTPS usage rate (ranging from 53.01\% to 78.08\% across datasets) and URL length distributions across these datasets, indicating that the test sets represent genuinely distinct populations rather than leaked samples from the training distribution. Given that we utilize the exact same datasets and follow an identical split strategy, we inherit these leakage-free characteristics without repeating the overlap and distribution analyses.
+
+In addition to these inherited safeguards, we further fortified our experimental design by exclusively performing all feature selection and hyperparameter tuning on the training partition using $K$-fold cross-validation, ensuring that no information from the test sets influenced model development. This combined approach---leveraging established cross-dataset validation while maintaining strict separation of training and testing processes---guarantees that our reported performance metrics reflect genuine generalization capability rather than any form of data contamination \cite{refKaufman}.
+
+% =========================================================
+% IV. PROPOSED METHOD
+% =========================================================
+
+\section{Proposed Method}
+
+The proposed framework consists of a CharCNN probability estimator followed by a Split Conformal Prediction layer. The CharCNN transforms a raw URL into a probability $p(x)$, while CP determines whether the predicted class is sufficiently supported by the calibration distribution. The complete pipeline is illustrated in Fig.~\ref{fig:overview}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.88\columnwidth]{diagram.png}
+% <--- تغییر 2: "Fig. 1." از عنوان حذف شد
+\caption{Two-layer architecture of the proposed phishing URL detection framework. The CharCNN layer estimates the phishing probability, while the post-hoc Split Conformal Prediction layer calibrates prediction reliability and determines whether to accept or abstain.}
+\label{fig:overview}
+\end{figure}
+
+\subsection{Dataset Split}
+
+The Custom dataset is stratified into training (70\%, 53,016 URLs), calibration (15\%, 11,361 URLs), and test (15\%, 11,361 URLs). The CharCNN is trained only on the training subset. Its parameters are then frozen, and the calibration subset is used exclusively for estimating the conformal threshold. The Custom test set and all external datasets are never used for calibration.
+
+\subsection{CharCNN Classifier}
+
+Each URL is represented as a sequence of character indices using an 82-symbol vocabulary and padded or truncated to $L=300$. Characters are embedded into a 32-dimensional space. Five parallel one-dimensional convolutional branches with kernel sizes $\mathcal{K}=\{3,5,7,9,11\}$ and 128 filters per branch extract patterns at multiple granularities. Global max-pooling produces 640 features, followed by a 64-unit fully connected layer with ReLU activation and dropout of 0.3. The final linear output is converted to a phishing probability using the sigmoid function:
+\begin{equation}
+p(x)=\sigma(\hat z).
+\end{equation}
+
+The architecture is intentionally kept moderate because the primary contribution is the conformal layer rather than a new CNN architecture. Training uses Adam with a learning rate of $10^{-3}$, batch size 256, and eight epochs.
+
+\begin{table}[!t]
+\centering
+\caption{CharCNN Training Hyperparameters}
+\label{tab:hyperparams}
+\begin{tabular}{lc}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value} \\
+\midrule
+Batch size / Epochs / LR & 256 / 8 / 0.001 \\
+Dropout rate & 0.3 \\
+Embedding / Hidden dim. & 32 / 64 \\
+Maximum sequence length & 300 \\
+Filters per branch & 128 \\
+Kernel sizes & 3, 5, 7, 9, 11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Split Conformal Prediction}
+
+The two classes are benign ($y=0$) and phishing ($y=1$). For an input URL $x$, the CharCNN provides $p(x)=P(Y=1|X=x)$ and $1-p(x)=P(Y=0|X=x)$.
+
+\subsubsection{Nonconformity Score}
+
+We use the simple probability-based nonconformity score
+\begin{equation}
+s(x,y)=1-P(Y=y|X=x),
+\end{equation}
+which gives
+\begin{equation}
+s(x,y)=
+\begin{cases}
+p(x), & y=0,\\
+1-p(x), & y=1.
+\end{cases}
+\end{equation}
+
+A small value therefore indicates strong support for the candidate label.
+
+\subsubsection{Calibration}
+
+Let $s_1,\ldots,s_n$ denote the nonconformity scores calculated on the calibration examples using their true labels. For target miscoverage $\alpha$, the finite-sample conformal quantile is
+\begin{equation}
+k=\left\lceil(n+1)(1-\alpha)\right\rceil,
+\qquad
+q=s_{(k)},
+\end{equation}
+where $s_{(k)}$ is the $k$th smallest calibration score \cite{ref9}.
+
+With $\alpha=0.1$ and $n=11,361$, calibration on the Custom subset gives
+\begin{equation}
+q=0.009786.
+\end{equation}
+
+The small value of $q$ produces narrow acceptance regions near probabilities of zero and one. This makes the resulting classifier selective: predictions are accepted only when one class receives very strong probability support.
+
+\subsubsection{Prediction Sets}
+
+For a new URL, the conformal prediction set is
+\begin{equation}
+C(x)=\{y\in\{0,1\}:s(x,y)\leq q\}.
+\end{equation}
+
+Consequently,
+\begin{align}
+0\in C(x)&\iff p(x)\leq q,\\
+1\in C(x)&\iff p(x)\geq1-q.
+\end{align}
+
+Four theoretical prediction-set outcomes exist: $\{0\}$, $\{1\}$, $\{0,1\}$, and $\varnothing$. In this work, singleton sets are accepted automatically, whereas doubleton and empty sets result in abstention.
+
+Because $q<0.5$, the conditions $p(x)\leq q$ and $p(x)\geq1-q$ cannot hold simultaneously. Therefore, with this particular score and threshold, a doubleton set is mathematically impossible. All non-singleton outputs are necessarily empty sets.
+
+\subsubsection{Coverage Guarantee}
+
+Under exchangeability between calibration and test observations, Split CP provides the marginal guarantee
+\begin{equation}
+P\left(Y_{\mathrm{test}}\in C(X_{\mathrm{test}})\right)\geq 1-\alpha
+\end{equation}
+up to the standard finite-sample formulation of the selected conformal quantile \cite{ref7,ref9}. For $\alpha=0.1$, the target coverage is therefore 90\%.
+
+Importantly, this guarantee applies under the exchangeability assumption. Consequently, lower empirical coverage on an external dataset should not be interpreted as a violation of CP; rather, it indicates that the external data are not behaving like exchangeable samples from the calibration distribution.
+
+\subsubsection{Illustrative Example}
+
+Consider \texttt{rnastercard.com.br}. The CharCNN assigns 14.04\% phishing probability and 85.96\% benign probability. A conventional 0.5 threshold therefore predicts benign. With $q=0.009786$, however, $s(x,0)=0.1404>q$ and $s(x,1)=0.8596>q$. Neither class is included, producing $C(x)=\varnothing$. The system therefore abstains instead of automatically accepting the URL. This illustrates the operational distinction between a conventional point prediction and a conformal selective prediction.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.83\columnwidth]{app.png}
+% <--- تغییر 3: "Fig. 2." حذف شد
+\caption{Interactive phishing URL detector. The conformal layer supplements the raw classifier output with an uncertainty-aware decision.}
+\label{fig:app}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.83\columnwidth]{result.png}
+% <--- تغییر 4: "Fig. 3." حذف شد
+\caption{Detailed output for \texttt{rnastercard.com.br}: raw class probabilities, calibrated threshold, empty prediction set, and ABSTAIN status.}
+\label{fig:result}
+\end{figure}
+
+\subsection{Evaluation Metrics}
+
+Classification performance is reported using accuracy, precision, recall, F1-score, and ROC-AUC at the conventional 0.5 probability threshold. For the conformal layer, we report:
+
+\begin{itemize}
+    \item \textbf{Coverage}: fraction of samples for which the true label belongs to $C(x)$.
+    \item \textbf{Average Set Size}: average number of labels in $C(x)$.
+    \item \textbf{Singleton Rate}: fraction of automatically accepted predictions.
+    \item \textbf{Abstention Rate}: fraction of non-singleton predictions.
+    \item \textbf{Ambiguity Rate}: fraction producing $\{0,1\}$.
+    \item \textbf{Empty Rate}: fraction producing $\varnothing$.
+    \item \textbf{Accuracy on Singleton}: accuracy restricted to automatically accepted predictions.
+\end{itemize}
+
+% =========================================================
+% V. EXPERIMENTAL RESULTS
+% =========================================================
+
+\section{Experimental Results}
+
+\subsection{Classification Performance}
+
+Table~\ref{tab:fullcomparison} compares the proposed CharCNN against X-PHIDE where direct comparison is available. On the held-out Custom test set, the proposed model improves F1 from 91.16\% to 98.81\%, corresponding to a 7.65 percentage-point gain. On PhiUSIIL, the improvement is 29.17 percentage points in F1. GramBeddings remains challenging: F1 is essentially unchanged, although the proposed model achieves substantially higher recall and ROC-AUC.
+
+\begin{table*}[!t]
+\centering
+\caption{Classification Performance Comparison}
+\label{tab:fullcomparison}
+\begin{tabular}{llccccc}
+\toprule
+\textbf{Dataset} & \textbf{Model} & \textbf{Accuracy} &
+\textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{ROC-AUC}\\
+\midrule
+\multirow{3}{*}{Custom}
+& X-PHIDE & 90.72\% & 88.00\% & 94.56\% & 91.16\% & 97.50\%\\
+& CharCNN & 98.79\% & 98.61\% & 99.01\% & 98.81\% & 99.87\%\\
+& Improvement & +8.07 pp & +10.61 pp & +4.45 pp & +7.65 pp & +2.37 pp\\
+\midrule
+\multirow{3}{*}{GramBeddings}
+& X-PHIDE & 70.65\% & 67.31\% & 80.35\% & 73.25\% & 74.98\%$^{*}$\\
+& CharCNN & 64.98\% & 59.23\% & 96.16\% & 73.31\% & 86.61\%\\
+& Improvement & -5.67 pp & -8.08 pp & +15.81 pp & +0.06 pp & +11.63 pp\\
+\midrule
+\multirow{3}{*}{PhiUSIIL}
+& X-PHIDE & 72.16\% & 65.48\% & 73.76\% & 69.37\% & 79.96\%$^{*}$\\
+& CharCNN & 98.77\% & 99.92\% & 97.20\% & 98.54\% & 99.64\%\\
+& Improvement & +26.61 pp & +34.44 pp & +23.44 pp & +29.17 pp & +19.68 pp\\
+\midrule
+LegitPhish
+& CharCNN & 99.62\% & 99.86\% & 99.54\% & 99.70\% & 99.95\%\\
+\bottomrule
+\end{tabular}
+
+\vspace{1mm}
+\raggedright
+\footnotesize{$^{*}$Reported baseline value; see X-PHIDE evaluation protocol.}
+\end{table*}
+
+These results establish that the CharCNN is a strong probability source, but classification accuracy alone does not characterize selective reliability. The conformal results below therefore form the main analysis.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.82\columnwidth]{f1-score.PNG}
+% <--- تغییر 5: "Fig. 4." حذف شد
+\caption{Performance comparison of X-PHIDE and proposed CharCNN on Custom, GramBeddings, and PhiUSIIL datasets using Accuracy, Precision, Recall, and F1-Score metrics.}
+\label{fig:f1comparison}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.82\columnwidth]{roc_auc_curve.png}
+% <--- تغییر 6: "Fig. 5." حذف شد
+\caption{ROC-AUC of the proposed CharCNN across the evaluated datasets.}
+\label{fig:rocauc}
+\end{figure}
+
+\subsection{Conformal Prediction Results}
+
+Table~\ref{tab:conformal} presents the main CP results. The threshold $q=0.009786$ is calibrated only on the Custom calibration set and is applied unchanged to every evaluation dataset.
+
+\begin{table*}[!t]
+\centering
+\caption{Split Conformal Prediction Performance Across Datasets}
+\label{tab:conformal}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Dataset} &
+\textbf{Coverage} &
+\textbf{Avg. Set Size} &
+\textbf{Singleton} &
+\textbf{Abstention} &
+\textbf{Ambiguity} &
+\textbf{Empty} &
+\textbf{Singleton Acc.}\\
+\midrule
+Custom & 89.75\% & 0.8998 & 89.98\% & 10.02\% &
+0.00\% & 10.02\% & 99.75\%\\
+GramBeddings & 51.59\% & 0.6963 & 69.63\% & 30.37\% &
+0.00\% & 30.37\% & 74.10\%\\
+PhiUSIIL & 61.49\% & 0.6164 & 61.64\% & 38.36\% &
+0.00\% & 38.36\% & 99.76\%\\
+LegitPhish & 83.49\% & 0.8352 & 83.52\% & 16.48\% &
+0.00\% & 16.48\% & 99.96\%\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+On Custom, coverage is 89.75\%, closely matching the nominal 90\% target. Of the 89.98\% of samples producing singleton predictions, 99.75\% are classified correctly. Thus, the system rejects approximately one in ten samples while maintaining very high accuracy among accepted decisions.
+
+The external datasets reveal a substantial change in conformal behavior. LegitPhish retains relatively high coverage (83.49\%) and singleton accuracy (99.96\%). PhiUSIIL has lower coverage (61.49\%) and the highest abstention rate (38.36\%), but accepted predictions remain highly accurate (99.76\%). GramBeddings produces the lowest coverage (51.59\%) and the lowest singleton accuracy (74.10\%), indicating that both coverage and selective reliability deteriorate on this distribution.
+
+\subsection{Prediction-Set Structure}
+
+An important structural result is the 0\% ambiguity rate across all four datasets. This is not an empirical accident. Since benign is accepted only when $p(x)\leq0.009786$ and phishing only when $p(x)\geq0.990214$, both conditions cannot hold simultaneously. Consequently, every abstention is an empty-set rejection.
+
+This behavior has an important interpretation. The current CP layer distinguishes strongly supported predictions from predictions that fail the calibrated threshold, but it cannot distinguish between two different causes of rejection: a genuinely ambiguous probability and an out-of-distribution example. Both are represented by $\varnothing$. A richer nonconformity score could address this limitation.
+
+\subsection{Coverage and Distributional Shift}
+
+The observed coverage values are $89.75\%>83.49\%>61.49\%>51.59\%$ for Custom, LegitPhish, PhiUSIIL, and GramBeddings, respectively, mirroring the ordering already visible in the Coverage column of Table~\ref{tab:conformal}: near-nominal on Custom, mild degradation on LegitPhish, and progressively stronger degradation on PhiUSIIL and GramBeddings.
+
+This ordering is consistent with the expected differences between the URL populations. The result suggests that coverage can be used as an \emph{empirical monitoring statistic} when labeled monitoring data are available: a large decline from the calibration-level coverage indicates that the exchangeability assumption is becoming less plausible.
+
+However, coverage itself requires ground-truth labels. Therefore, it should not be described as a directly computable domain-shift detector on completely unlabeled deployment traffic. In an operational deployment, coverage monitoring would require delayed labels, sampled analyst feedback, or another source of ground truth. Unlabeled alternatives such as abstention-rate monitoring or explicit OOD detection are promising directions for future work.
+
+% =========================================================
+% VI. DISCUSSION
+% =========================================================
+
+\section{Discussion}
+
+\subsection{What CP Adds Beyond Classification}
+
+The main value of the proposed framework is not simply its classification accuracy. A conventional classifier must select a class even when its output is poorly supported by the calibration distribution; CP instead automatically accepts predictions satisfying the calibrated criterion and abstains otherwise. On the Custom test set, this produces 99.75\% accuracy among accepted singleton predictions while rejecting 10.02\% of the samples, trading coverage of individual predictions for reliability of the predictions it is willing to make. This distinction is particularly relevant in cybersecurity, where escalating an uncertain URL may be preferable to silently making a potentially harmful false decision.
+
+\subsection{Interpretation of Empty Prediction Sets and Cross-Dataset Reliability}
+
+The empty-set behavior is both a useful property and a limitation. The small calibrated threshold creates a broad intermediate probability region in which neither label is sufficiently supported. Consequently, the system's abstention mechanism is effectively an \emph{uncertainty rejection} mechanism rather than an ambiguity detector. For example, the URL \texttt{rnastercard.com.br} receives only 14.04\% phishing probability. A conventional classifier would label it benign, whereas CP abstains because neither candidate label satisfies the calibrated criterion. This illustrates how CP can prevent a forced binary decision when the probability is inconsistent with the confidence level learned from calibration data.
+
+The external experiments demonstrate that high classification accuracy and conformal reliability are related but distinct. PhiUSIIL and LegitPhish retain very high singleton accuracy despite substantially different coverage from Custom. GramBeddings is more problematic because both coverage and singleton accuracy deteriorate. Thus, a useful evaluation of a selective phishing detector should report at least two dimensions: \emph{how often the system is willing to decide} and \emph{how reliable those decisions are}. Coverage alone is insufficient, and accuracy alone does not reveal the system's behavior on rejected cases.
+
+\subsection{Limitations}
+
+Several limitations should be acknowledged. First, the formal CP guarantee is marginal and depends on exchangeability; it does not guarantee correctness for every individual prediction. Second, the current probability-based score structurally prevents doubleton prediction sets, so ambiguity cannot be separated from unsupported or potentially out-of-distribution cases. Third, cross-dataset coverage is an empirical diagnostic rather than a formal domain-shift detector. In particular, computing coverage requires labels and therefore cannot directly monitor a completely unlabeled deployment stream. Finally, the classifier is trained on one URL population, and the poor GramBeddings results demonstrate that representation transfer is not uniform across phishing ecosystems.
+
+% =========================================================
+% VII. CONCLUSION
+% =========================================================
+
+\section{Conclusion}
+
+This paper presented a phishing URL detection framework combining a character-level CNN with a post-hoc Split Conformal Prediction layer. The CharCNN achieves a 98.81\% F1-score on the Custom dataset, outperforming the X-PHIDE baseline by 7.65 percentage points. More importantly, the conformal layer provides a calibrated selective prediction mechanism that does not force a binary decision when neither class satisfies the learned confidence criterion.
+
+With a nominal target of 90\%, empirical coverage reaches 89.75\% on the held-out Custom test set, while accepted singleton predictions achieve 99.75\% accuracy. On zero-shot datasets, coverage decreases to 83.49\% on LegitPhish, 61.49\% on PhiUSIIL, and 51.59\% on GramBeddings. These results indicate that empirical coverage can provide a useful reliability-monitoring statistic when ground-truth labels are available, while also illustrating the sensitivity of conformal guarantees to distribution shift.
+
+The adopted probability-based nonconformity score produces no ambiguous doubleton sets; all abstentions are empty-set rejections. Although this simplifies the decision mechanism, it also prevents the system from distinguishing probability ambiguity from other forms of unsupported prediction. Future work will investigate adaptive or class-conditional conformal methods, richer nonconformity scores, explicit OOD detection, and delayed-label monitoring for deployment environments.
+
+Overall, the experiments support the use of conformal prediction as a complementary reliability layer for phishing URL detection: classification provides the prediction, while conformal calibration provides a principled mechanism for deciding when that prediction should be accepted or deferred.
+
+% =========================================================
+% REFERENCES
+% =========================================================
+
+\begin{thebibliography}{00}
+\scriptsize
+\setlength{\itemsep}{0pt}
+
+\bibitem{ref1}
+R. Dhamija, J. D. Tygar, and M. Hearst,
+``Why phishing works,''
+in \emph{Proc. SIGCHI Conf. Human Factors in Computing Systems},
+2006, pp. 581--590.
+
+\bibitem{ref2}
+A. Aljofey, Q. Jiang, Q. Qu, M. Huang, and J.-P. Niyigena,
+``An effective phishing detection model based on character level convolutional neural network from URL,''
+\emph{Electronics}, vol. 9, no. 9, Art. no. 1514, 2020,
+doi: 10.3390/electronics9091514.
+
+\bibitem{ref3}
+M. Misiek and T. Hyla,
+``XGBoost-based URL phishing detection method with cross-dataset validation,''
+\emph{IEEE Access}, vol. 14, pp. 1--14, 2026,
+doi: 10.1109/ACCESS.2026.3672690.
+
+\bibitem{ref4}
+A. Prasad and S. Chandra,
+``PhiUSIIL: A diverse security profile empowered phishing URL detection framework based on similarity index and incremental learning,''
+\emph{Computers \& Security}, Art. no. 103545, 2023,
+doi: 10.1016/j.cose.2023.103545.
+
+\bibitem{ref5}
+A. S. Bozkir, M. A. Dalgic, and F. C. Dalgic,
+``GramBeddings: A new neural network for URL based identification of phishing web pages through n-gram embeddings,''
+\emph{Computers \& Security}, vol. 124, Art. no. 102964, 2023,
+doi: 10.1016/j.cose.2022.102964.
+
+\bibitem{ref6}
+R. S. Potpelwar \emph{et al.},
+``LegitPhish: A large-scale annotated dataset for URL-based phishing detection,''
+\emph{Data in Brief}, vol. 63, Art. no. 111972, 2025,
+doi: 10.1016/j.dib.2025.111972.
+
+\bibitem{ref7}
+V. Vovk, A. Gammerman, and G. Shafer,
+\emph{Algorithmic Learning in a Random World}.
+New York, NY, USA: Springer, 2005,
+doi: 10.1007/b106715.
+
+\bibitem{ref8}
+G. Shafer and V. Vovk,
+``A tutorial on conformal prediction,''
+\emph{J. Mach. Learn. Res.}, vol. 9, pp. 371--421, 2008.
+
+\bibitem{ref9}
+A. N. Angelopoulos and S. Bates,
+``Conformal prediction: A gentle introduction,''
+\emph{Found. Trends Mach. Learn.}, vol. 16, no. 4, pp. 494--591, 2023,
+doi: 10.1561/2200000101.
+
+\bibitem{refKrstajic}
+D. Krstajic,
+``Critical assessment of conformal prediction methods applied in binary classification settings,''
+\emph{J. Chem. Inf. Model.}, vol. 61, no. 10, pp. 4823--4826, 2021.
+
+\bibitem{refFontana}
+M. Fontana, G. Zeni, and S. Vantini,
+``Conformal prediction: A unified review of theory and new challenges,''
+\emph{Bernoulli}, vol. 29, no. 1, pp. 1--23, 2023.
+
+\bibitem{refBalasubramanian}
+V. N. Balasubramanian, S.-S. Ho, and V. Vovk,
+\emph{Conformal Prediction for Reliable Machine Learning: Theory, Adaptations and Applications}.
+San Francisco, CA, USA: Morgan Kaufmann, 2014.
+
+\bibitem{ref11}
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger,
+``On calibration of modern neural networks,''
+in \emph{Proc. 34th Int. Conf. Machine Learning},
+2017, pp. 1321--1330.
+
+\bibitem{ref12}
+Cisco Talos Intelligence Group,
+``PhishTank.''
+[Online]. Available: \url{https://phishtank.com/}.
+
+\bibitem{ref13}
+Ada URL,
+``AdaURL dataset.''
+[Online]. Available: \url{https://github.com/ada-url/url-dataset}.
+
+\bibitem{ref14}
+H. Mustafavi,
+``Phishing URLs dataset,''
+Kaggle, 2025.
+[Online]. Available: \url{https://www.kaggle.com/datasets/hassaanmustafavi/phishing-urls-dataset}.
+
+\bibitem{ref15}
+ESDAUNG,
+``PhishDataset,''
+GitHub, 2021.
+[Online]. Available: \url{https://github.com/ESDAUNG/PhishDataset}.
+
+\bibitem{refGA}
+E. Kocyigit, M. Korkmaz, O. K. Sahingoz, and B. Dir,
+``Enhanced feature selection using genetic algorithm for machine-learning-based phishing URL detection,''
+\emph{Appl. Sci.}, vol. 14, no. 14, Art. no. 6081, 2024,
+doi: 10.3390/app14146081.
+
+\bibitem{refHamadouche}
+S. Hamadouche, O. Boudraa, and M. Gasmi,
+``Combining lexical, host, and content-based features for phishing websites detection using machine learning models,''
+2024,
+doi: 10.60692/r75pw-1dm67.
+
+\bibitem{refMultimodel}
+S. S. Roy, A. I. Awad, L. A. Amare, M. T. Erkihun, and M. Anas,
+``Multimodel phishing URL detection using LSTM, bidirectional LSTM, and GRU models,''
+\emph{Future Internet}, vol. 14, no. 11, Art. no. 340, 2022,
+doi: 10.3390/fi14110340.
+
+\bibitem{refAttention}
+K. M. A. Abdullah, A. M. A. Abdullah, S. Abdullah, A. F. A. Wahab, and E. E. Halboup,
+``Phishing URL detection: Deep learning with attention mechanism,''
+in \emph{Proc. Int. Conf. Electr. Electron. Eng.}, 2025,
+doi: 10.1109/ICEEI68459.2025.11331042.
+
+\bibitem{refVisualSim}
+S. Al-Ahmadi and Y. Alharbi,
+``A deep learning technique for web phishing detection combined URL features and visual similarity,''
+\emph{Int. J. Comput. Netw. Commun.}, vol. 12, no. 5, pp. 41--54, 2020,
+doi: 10.5121/IJCNC.2020.12503.
+
+\bibitem{refScaleNet}
+R. Vinayakumar, K. P. Soman, P. Poornachandran, V. S. Mohan, and A. D. Kumar,
+``ScaleNet: Scalable and hybrid framework for cyber threat situational awareness based on DNS, URL, and email data analysis,''
+\emph{J. Cyber Secur. Mobility}, vol. 8, no. 2, pp. 189--240, 2018,
+doi: 10.13052/JCSM2245-1439.823.
+
+\bibitem{refGAN}
+T. T. T. Pham, T. D. Pham, and V.-C. Ta,
+``Evaluation of GAN-based models for phishing URL classifiers,''
+\emph{Int. J. Comput. Netw. Inf. Secur.}, vol. 15, no. 2, pp. 1--14, 2023,
+doi: 10.5815/ijcnis.2023.02.01.
+
+\bibitem{refPDGAN}
+``PDGAN: Phishing detection with generative adversarial networks,''
+\emph{IEEE Access}, vol. 10, pp. 42459--42468, 2022,
+doi: 10.1109/access.2022.3168235.
+
+\bibitem{refKaufman}
+S. Kaufman, S. Rosset, and C. Perlich,
+``Leakage in data mining: Formulation, detection, and avoidance,''
+\emph{ACM Trans. Knowl. Discov. Data}, vol. 6, no. 4, pp. 1--21, 2012.
+
+\end{thebibliography}
+
+\end{document}

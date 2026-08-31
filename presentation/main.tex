@@ -1,0 +1,315 @@
+\documentclass[compress,xcolor=table]{beamer}
+
+% Packages
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{datetime}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{adjustbox}
+
+% Possible options of the package (add/remove below in \usetheme call):
+%  - nosectionpages: no pages between sections
+%  - flama: use flama font, requires xelatex/lualatex + the font to compile
+%  - compressminiframes: put the heading list bullets indications pages on 1 line
+\usetheme[compressminiframes]{sorbonne}
+
+% Title page
+\title{XGBoost-Based URL Phishing Detection \newline Method with Cross-Dataset Validation}
+\foottitle{}
+\subtitle{Methodology and Experimental Evaluation}
+\date{\formatdate{10}{08}{2026}}
+\author{Romina Firoozi}
+\institute{AmirKabir university of technology}
+
+% Biblatex
+\usepackage[backend=bibtex, style=authoryear, citestyle=authoryear]{biblatex}
+\bibliography{library.bib}
+\renewcommand*{\bibfont}{\footnotesize}
+
+
+%%%%
+%% BEGIN OF SLIDES
+%%%%
+
+\begin{document}
+
+\begin{frame}[plain]
+	\titlepage
+	\setcounter{framenumber}{0}
+\end{frame}
+
+
+\section{Research Problem} \subsection{}
+
+\begin{frame}{Research Problem}
+	
+	\begin{alertblock}{The Challenge}
+		\begin{itemize}
+			\item Machine-learning-based phishing detectors often achieve high performance when training and testing data come from the same distribution
+			\item However, phishing URLs vary significantly across datasets and collection sources
+			\item This creates a major challenge known as \textbf{Dataset Shift}
+			\item The study focuses on evaluating \textbf{cross-dataset generalization}, rather than relying only on conventional train/test evaluation
+		\end{itemize}
+	\end{alertblock}
+	
+	\begin{block}{Research Question}
+		\begin{center}
+			\Large Can a phishing detection model trained on one URL dataset generalize to previously unseen datasets?
+		\end{center}
+	\end{block}
+	
+\end{frame}
+
+
+\section{Methodology Overview} \subsection{}
+
+\begin{frame}{Overall Methodology}
+	
+	\begin{block}{Five Main Stages}
+		\begin{enumerate}
+			\item \textbf{Dataset Construction}
+			\item \textbf{URL Feature Extraction}
+			\item \textbf{Cross-Dataset Feature Analysis \& Selection}
+			\item \textbf{XGBoost Optimization and Training}
+			\item \textbf{Cross-Dataset Validation}
+		\end{enumerate}
+	\end{block}
+	
+	\begin{exampleblock}{Key Idea}
+		Identify features that are not only predictive, but also \textbf{stable across different datasets}.
+	\end{exampleblock}
+	
+	\begin{block}{Pipeline}
+		\begin{center}
+			\small
+			Raw URL $\rightarrow$ Feature Extraction $\rightarrow$ Feature Selection $\rightarrow$ XGBoost $\rightarrow$ Probability $\rightarrow$ Classification
+		\end{center}
+	\end{block}
+	
+\end{frame}
+
+
+\section{Datasets} \subsection{}
+
+\begin{frame}{Datasets \& Experimental Setup}
+	
+	\begin{block}{Three Datasets}
+		\begin{adjustbox}{max width=\textwidth}
+		\begin{tabular}{l c l}
+			\toprule
+			\textbf{Dataset} & \textbf{Size} & \textbf{Purpose} \\
+			\midrule
+			\textbf{Custom Dataset} & 75,738 & Training and in-distribution testing \\
+			\hline
+			\textbf{GramBeddings} & 639,723 & Cross-dataset evaluation \\
+			\hline
+			\textbf{PhiUSIIL} & 47,103 & Independent test dataset \\
+			\bottomrule
+		\end{tabular}
+		\end{adjustbox}
+	\end{block}
+	
+	\begin{alertblock}{Training Strategy}
+		The XGBoost model is trained on \textbf{Custom} and evaluated without retraining on GramBeddings and PhiUSIIL.
+	\end{alertblock}
+	
+	\begin{exampleblock}{Evaluation Type}
+		This creates a \textbf{zero-shot cross-dataset evaluation}.
+	\end{exampleblock}
+	
+\end{frame}
+
+
+\section{Feature Engineering} \subsection{}
+
+\begin{frame}{URL Feature Extraction}
+	
+	\begin{block}{Initial Feature Set}
+		\begin{itemize}
+			\item More than \textbf{90 URL-related features} were initially extracted
+			\item Features represent different characteristics of a URL:
+			\begin{itemize}
+				\item URL length and lexical properties
+				\item Number of dots and hyphens
+				\item Path and subdomain characteristics
+				\item Domain information
+				\item DNS-related information
+				\item Security-related properties
+				\item Domain activation and reputation information
+			\end{itemize}
+		\end{itemize}
+	\end{block}
+	
+	\begin{alertblock}{Next Step}
+		Using all available features can introduce dataset-specific patterns. Therefore, the next step is:
+		\begin{center}
+			\textbf{Cross-Dataset Feature Selection}
+		\end{center}
+	\end{alertblock}
+	
+\end{frame}
+
+\begin{frame}{Cross-Dataset Feature Selection}
+	
+	\begin{block}{Feature Evaluation Criteria}
+		\begin{adjustbox}{max width=\textwidth}
+		\begin{tabular}{l c l}
+			\toprule
+			\textbf{Criterion} & \textbf{Threshold} & \textbf{Description} \\
+			\midrule
+			Mean Importance & $>$ 0.02 & Sufficient predictive power \\
+			\hline
+			Minimum Importance & $>$ 0.005 & Remain useful across datasets \\
+			\hline
+			Coefficient of Variation & $<$ 0.8 & Importance should not vary excessively \\
+			\hline
+			Dataset Presence & $\geq$ 0.75 & Available in most datasets \\
+			\bottomrule
+		\end{tabular}
+		\end{adjustbox}
+	\end{block}
+	
+	\begin{exampleblock}{Goal}
+		\begin{center}
+			\textbf{Predictive + Stable + Available Features}
+		\end{center}
+	\end{exampleblock}
+	
+\end{frame}
+
+\begin{frame}{Final Features \& XGBoost}
+	
+	\begin{block}{Eight Selected Features}
+		\begin{adjustbox}{max width=\textwidth}
+		\begin{tabular}{c l}
+			\toprule
+			\textbf{Feature} & \textbf{Description} \\
+			\midrule
+			\texttt{length\_url} & URL length \\
+			\texttt{qty\_hyphen\_path} & Number of hyphens in path \\
+			\texttt{has\_brand\_keyword} & Contains brand-related keywords \\
+			\texttt{subdomain\_auth\_count} & Subdomain authentication count \\
+			\texttt{qty\_nameservers} & Number of nameservers \\
+			\texttt{qty\_dot\_url} & Number of dots in URL \\
+			\texttt{is\_spf\_domain} & SPF record presence \\
+			\texttt{time\_domain\_activation} & Domain activation time \\
+			\bottomrule
+		\end{tabular}
+		\end{adjustbox}
+	\end{block}
+	
+	\begin{exampleblock}{XGBoost Classifier}
+		\begin{itemize}
+			\item Strong performance on tabular data
+			\item Non-linear decision boundaries
+			\item Feature interaction modeling
+			\item Feature importance analysis
+			\item Efficient training
+		\end{itemize}
+	\end{exampleblock}
+	
+\end{frame}
+
+
+\section{Model Optimization} \subsection{}
+
+\begin{frame}{Model Optimization \& Decision Threshold}
+	
+	\begin{block}{Hyperparameter Optimization}
+		\begin{itemize}
+			\item \textbf{Bayesian Optimization} using BayesSearchCV
+			\item 5-Fold Stratified Cross-Validation
+			\item 100 evaluations
+			\item Cross-validated accuracy as optimization objective
+		\end{itemize}
+	\end{block}
+	
+	\begin{block}{Class Imbalance}
+		Model uses \texttt{scale\_pos\_weight} $\approx$ 1.95 instead of generating synthetic samples.
+	\end{block}
+	
+	\begin{block}{Threshold Selection}
+		Several probability thresholds were evaluated: \textbf{0.30 -- 0.90}
+		
+		The threshold determines the trade-off between:
+		\begin{itemize}
+			\item Recall
+			\item F1-score
+			\item Specificity
+		\end{itemize}
+	\end{block}
+	
+\end{frame}
+
+
+\section{Results} \subsection{}
+
+\begin{frame}{Cross-Dataset Results}
+	
+
+\begin{block}{Performance Comparison}
+	\begin{tabular}{l c c}
+		\toprule
+		\textbf{Dataset} & \textbf{Accuracy} & \textbf{F1} \\
+		\midrule
+		Custom Test & $\sim$90.7\% & $\sim$91.2\% \\
+		\hline
+		GramBeddings & $\sim$70.7\% & $\sim$73.3\% \\
+		\hline
+		PhiUSIIL & $\sim$72.2\% & $\sim$69.4\% \\
+		\hline
+		\textbf{Average} & \textbf{$\sim$77.8\%} & \textbf{$\sim$77.9\%} \\
+		\bottomrule
+	\end{tabular}
+\end{block}
+
+	
+	\begin{alertblock}{Key Observation}
+		Performance decreases substantially when the model is evaluated on unseen datasets.
+		
+		\begin{center}
+			\large High in-dataset performance does not guarantee cross-dataset generalization.
+		\end{center}
+	\end{alertblock}
+	
+\end{frame}
+
+
+\section{Conclusions} \subsection{}
+
+\begin{frame}{Conclusions \& Key Methodological Insight}
+	
+	\begin{block}{Main Contribution}
+		The main value of the study is not simply the use of XGBoost.
+		
+		The important methodological contribution is the combination of:
+		\begin{itemize}
+			\item Cross-Dataset Feature Analysis
+			\item Stable Feature Selection
+			\item Bayesian Hyperparameter Optimization
+			\item Zero-Shot Cross-Dataset Validation
+		\end{itemize}
+	\end{block}
+	
+	\begin{exampleblock}{Final Takeaway}
+		\begin{center}
+			\large A reliable phishing detection model should be evaluated not only by how accurately it classifies known data, but also by how well it generalizes to unseen URL distributions.
+		\end{center}
+	\end{exampleblock}
+	
+	
+\end{frame}
+
+
+\section{References} \subsection{}
+
+\begin{frame}[allowframebreaks]{References}
+	
+	\printbibliography[heading=none]
+	
+\end{frame}
+
+\end{document}
